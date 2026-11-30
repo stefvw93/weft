@@ -38,7 +38,7 @@
     "tsx": "catalog:",
     "typescript": "catalog:",
     "unified": "^11.0.5",
-    "unist-util-visit": "^5.0.0",
+    "unist-util-visit": "^5.2.0",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "yaml": "^2.8.1"
