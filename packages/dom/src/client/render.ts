@@ -2599,7 +2599,7 @@ function hydrateSubstitutedSuspense(
 
     // The sentinel is the first substituted child: scan the region's direct
     // siblings for it.
-    let sentinel: HTMLScriptElement | null = null;
+    let sentinel: Element | null = null;
     for (
       let node: ChildNode | null = startMarker.nextSibling;
       node !== null && node !== endMarker;
@@ -2607,11 +2607,11 @@ function hydrateSubstitutedSuspense(
     ) {
       if (
         node.nodeType === ELEMENT_NODE &&
-        (node as Element).tagName === "SCRIPT" &&
+        (node as Element).localName === "script" &&
         (node as Element).getAttribute("type") === "application/json" &&
         (node as Element).hasAttribute(SUSPENSE_FAILURE_ATTR)
       ) {
-        sentinel = node as HTMLScriptElement;
+        sentinel = node as Element;
         break;
       }
     }
@@ -2712,7 +2712,7 @@ function hydrateFailureBoundary(
     if (
       cursor === null ||
       cursor.nodeType !== ELEMENT_NODE ||
-      (cursor as Element).tagName !== "SCRIPT" ||
+      (cursor as Element).localName !== "script" ||
       (cursor as Element).getAttribute("type") !== "application/json" ||
       !(cursor as Element).hasAttribute(BOUNDARY_FAILURE_ATTR)
     ) {
@@ -2771,7 +2771,7 @@ function hydrateFailureBoundary(
       return next;
     }
 
-    const script = cursor as HTMLScriptElement;
+    const script = cursor as Element;
     const raw = script.textContent ?? "";
 
     // Rebuild the fallback from the encoded typed failure. A failure to parse,
@@ -2937,7 +2937,7 @@ function hydrateServerBoundary(
     if (
       cursor === null ||
       cursor.nodeType !== ELEMENT_NODE ||
-      (cursor as Element).tagName !== "SCRIPT" ||
+      (cursor as Element).localName !== "script" ||
       (cursor as Element).getAttribute("type") !== "application/json"
     ) {
       return yield* mismatch(
@@ -2958,7 +2958,7 @@ function hydrateServerBoundary(
       );
     }
 
-    const script = cursor as HTMLScriptElement;
+    const script = cursor as Element;
     const raw = script.textContent ?? "";
 
     // Decode the payload through the boundary's schema, replaying the server
