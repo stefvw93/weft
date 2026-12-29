@@ -8,10 +8,11 @@
  * browser config does not resolve the package's `~/*` source aliases.
  */
 
-import { AppRpcClientTag, h } from "@weftui/core";
+import { AppRpcClientTag, Boundary, h, Subscribable } from "@weftui/core";
 import { WeftApp } from "@weftui/dom/client";
 import { renderToStringHydratable } from "@weftui/dom/server";
-import { Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { Effect, Exit, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { Rpc } from "effect/rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -98,5 +99,116 @@ describe("SVG namespace in a real browser", () => {
 
     await Effect.runPromise(SubscriptionRef.set(cx, null));
     await vi.waitFor(() => expect(circle()?.hasAttribute("cx")).toBe(false));
+  });
+
+  it("hydrates Boundary.rpc inside <svg> without HydrationMismatchError", async () => {
+    const GetLabel = Rpc.make("GetLabel", {
+      payload: { id: Schema.Number },
+      success: Schema.Struct({ label: Schema.String }),
+      error: Schema.String,
+    });
+    const rpcLayer = Layer.succeed(AppRpcClientTag, {
+      call: () => Effect.succeed({ label: "svg-ok" }),
+    });
+
+    const tree = () =>
+      h.svg({ viewBox: "0 0 100 20" }, [
+        Boundary.rpc(
+          GetLabel,
+          () => ({ id: 1 }),
+          (resource) =>
+            Effect.gen(function* () {
+              const data = yield* Subscribable.get(resource.value);
+              return yield* h.text({ x: 0, y: 15 }, data.label);
+            }),
+        ),
+      ]);
+
+    const html = await Effect.runPromise(
+      Effect.provide(renderToStringHydratable(tree()), rpcLayer),
+    );
+    container.innerHTML = html;
+    const serverText = container.querySelector("text");
+    expect(serverText).not.toBeNull();
+    expect(container.querySelector('script[type="application/json"]')).not.toBeNull();
+
+    await Effect.runPromise(WeftApp.hydrate(app, tree(), container));
+
+    expect(container.querySelector("text")).toBe(serverText);
+    expect(serverText?.namespaceURI).toBe(SVG_NS);
+    expect(serverText?.textContent).toBe("svg-ok");
+    expect(container.querySelector('script[type="application/json"]')).toBeNull();
+  });
+
+  it("replays failure boundary inside <svg> without HydrationMismatchError", async () => {
+    const GetMetric = Rpc.make("GetMetric", {
+      payload: { id: Schema.Number },
+      success: Schema.Struct({ value: Schema.Number }),
+      error: Schema.String,
+    });
+    const failingRpc = Layer.succeed(AppRpcClientTag, {
+      call: () => Effect.fail("metric-unavailable"),
+    });
+
+    const tree = () =>
+      h.svg({ viewBox: "0 0 100 20" }, [
+        Boundary.catch(
+          {
+            fallback: (error) => h.text({ class: "fallback", x: 0, y: 15 }, `err:${String(error)}`),
+          },
+          [
+            Boundary.rpc(
+              GetMetric,
+              () => ({ id: 1 }),
+              (resource) =>
+                Effect.gen(function* () {
+                  const data = yield* Subscribable.get(resource.value);
+                  return yield* h.text({ x: 0, y: 15 }, String(data.value));
+                }),
+            ),
+          ],
+        ),
+      ]);
+
+    const html = await Effect.runPromise(
+      Effect.provide(renderToStringHydratable(tree()), failingRpc),
+    );
+    container.innerHTML = html;
+    const serverFallback = container.querySelector("text.fallback");
+    expect(serverFallback?.textContent).toBe("err:metric-unavailable");
+    expect(container.querySelector("script[data-weft-boundary-failure]")).not.toBeNull();
+
+    const exit = await Effect.runPromiseExit(WeftApp.hydrate(app, tree(), container));
+    expect(Exit.isSuccess(exit)).toBe(true);
+
+    expect(container.querySelector("text.fallback")).toBe(serverFallback);
+    expect(serverFallback?.namespaceURI).toBe(SVG_NS);
+    expect(container.querySelector("script[data-weft-boundary-failure]")).toBeNull();
+  });
+
+  it("replays substituted suspense failure sentinel inside <svg>", async () => {
+    container.innerHTML =
+      '<svg viewBox="0 0 100 20"><!-- suspense-start-1 -->' +
+      '<script type="application/json" data-weft-suspense-failure>{"error":{"_tag":"Missing","msg":"gone"}}</script>' +
+      '<text class="sub" x="0" y="15">substituted</text><!-- suspense-end-1 --></svg>';
+
+    const tree = Boundary.catch(
+      {
+        fallback: () => h.text({ class: "suspense-fb", x: 0, y: 15 }, "missing"),
+      },
+      [
+        h.svg({ viewBox: "0 0 100 20" }, [
+          Boundary.suspend({ fallback: h.text({}, "loading") }, [Effect.never]),
+        ]),
+      ],
+    );
+
+    await Effect.runPromise(WeftApp.hydrate(app, tree, container));
+
+    await vi.waitFor(() => {
+      const fb = container.querySelector("text.suspense-fb");
+      expect(fb?.textContent).toBe("missing");
+    });
+    expect(container.querySelector("text.sub")).toBeNull();
   });
 });
